@@ -33,6 +33,7 @@ impl Plugin for TerrariumPlugin {
                     (
                         systems::behavior_tracker::behavior_tracker_system,
                         systems::plant_growth::plant_growth_system,
+                        systems::critter_spawner::critter_spawner_system,
                     )
                         .chain(),
                     systems::parallax::parallax_system,
@@ -45,7 +46,6 @@ impl Plugin for TerrariumPlugin {
                     systems::fog::fog_update_system,
                     systems::wind::wind_spawn_system,
                     systems::wind::wind_update_system,
-                    systems::critter_spawner::critter_spawner_system,
                     systems::critter_movement::critter_movement_system,
                     systems::persistence::save_state_system,
                     systems::persistence::save_state_on_exit_system,
