@@ -32,15 +32,21 @@ pub fn moss(age: f32, seed: u64) -> Mesh {
             add_cushion(&mut mesh, center, size, grown, shade, cushion_seed);
             let ripe = smoothstep(0.70, 1.0, age - 0.10 * share);
             if ripe > 0.0 && i % 2 == 0 {
-                add_spore_stalks(&mut mesh, center, size, ripe, cushion_seed);
+                // They stand on the cushion as it is now, not as it will be.
+                add_spore_stalks(&mut mesh, center, width(size, grown), ripe, cushion_seed);
             }
         }
     }
     mesh
 }
 
+/// Half the width of a cushion that will reach `size`.
+fn width(size: f32, grown: f32) -> f32 {
+    size * (0.25 + 0.75 * grown)
+}
+
 fn add_cushion(mesh: &mut Mesh, center: Vec3, size: f32, grown: f32, shade: f32, seed: u64) {
-    let radius = size * (0.25 + 0.75 * grown);
+    let radius = width(size, grown);
     let height = radius * (0.50 + 0.16 * grown);
     let deep = hex(0x2f4a22) * (1.0 + 0.1 * shade);
     let tip = hex(0x9cb84a) * Vec3::new(1.0 + 0.16 * shade, 1.0, 1.0);
