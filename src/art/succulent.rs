@@ -169,4 +169,17 @@ mod tests {
         let golden = 13.0f32 * GOLDEN_ANGLE_DEGREES % 360.0;
         assert!(golden > 180.0 && 360.0 - golden > 10.0, "golden {golden}");
     }
+
+    #[test]
+    fn the_leaves_of_the_grown_plant_point_all_around() {
+        let mesh = succulent(1.0, 4, GOLDEN_ANGLE_DEGREES);
+        let reach = |v: &crate::art::raster::Vertex| v.position.truncate().length();
+        let widest = mesh.vertices.iter().map(reach).fold(0.0, f32::max);
+        let mut seen = [false; 12];
+        for vertex in mesh.vertices.iter().filter(|v| reach(v) > widest * 0.7) {
+            let turn = vertex.position.y.atan2(vertex.position.x) / std::f32::consts::TAU + 0.5;
+            seen[(turn * 12.0) as usize % 12] = true;
+        }
+        assert_eq!(seen, [true; 12]);
+    }
 }

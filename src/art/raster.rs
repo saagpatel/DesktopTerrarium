@@ -29,7 +29,7 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    /// Adds a grid of `columns` by `rows` vertices, given row by row.
+    /// Adds a grid of `columns` by `rows` vertices, given row by row. Both have to be 2 or more.
     /// Normals are taken from the finished surface.
     pub fn add_grid(
         &mut self,
@@ -37,6 +37,7 @@ impl Mesh {
         rows: usize,
         mut point: impl FnMut(f32, f32) -> (Vec3, Vec3, f32),
     ) {
+        assert!(columns > 1 && rows > 1, "a grid needs two rows and columns");
         let base = self.vertices.len() as u32;
         for row in 0..rows {
             for column in 0..columns {
@@ -234,6 +235,8 @@ pub fn hex(value: u32) -> Vec3 {
     Vec3::new(channel(16), channel(8), channel(0))
 }
 
+/// Takes up to a second and some hundred megabytes for a very large picture, so call it away from
+/// the frame loop and make the picture no larger than the plant.
 pub fn render(mesh: &Mesh, view: &View, waxiness: f32) -> Picture {
     let (width, height) = (view.width * SAMPLES, view.height * SAMPLES);
     let eye = Vec3::new(0.0, -view.elevation.cos(), view.elevation.sin());
@@ -308,7 +311,7 @@ pub fn render(mesh: &Mesh, view: &View, waxiness: f32) -> Picture {
                 }
             }
             let samples = (SAMPLES * SAMPLES) as f32;
-            if covered < samples && view.ground_shadow > 0.0 {
+            if covered < samples && view.ground_shadow > 0.0 && view.elevation.sin() > 1e-3 {
                 // Where this pixel would touch the soil, and how shaded it is.
                 let right = ((x * SAMPLES) as f32 - origin.0) / scale;
                 let back = (origin.1 - (y * SAMPLES) as f32) / scale / view.elevation.sin();
@@ -410,6 +413,36 @@ mod tests {
         };
         assert_eq!(dark(render(&mesh, &view(0.8, 0.0), 0.0)), 0);
         assert!(dark(render(&mesh, &view(0.8, 0.6), 0.0)) > 10);
+    }
+
+    #[test]
+    fn a_shape_throws_its_shadow_on_what_lies_below_it() {
+        let brightness = |with_a_roof: bool| {
+            let mut mesh = Mesh::default();
+            mesh.add_grid(2, 2, |u, v| {
+                (Vec3::new(u * 4.0 - 2.0, v * 4.0 - 2.0, 0.0), RED, 1.0)
+            });
+            if with_a_roof {
+                // Between the middle of the floor and the light, out of the viewer's way.
+                mesh.add_grid(2, 2, |u, v| {
+                    (Vec3::new(u * 0.6 - 0.85, v * 0.6 - 0.75, 1.0), RED, 1.0)
+                });
+            }
+            pixel(&render(&mesh, &view(0.8, 0.0), 0.0), 20, 10)[0]
+        };
+        let (open, covered) = (brightness(false), brightness(true));
+        assert!(open > covered + 40, "open {open}, covered {covered}");
+    }
+
+    #[test]
+    fn a_view_along_the_ground_loses_no_pixel() {
+        let mut mesh = Mesh::default();
+        mesh.add_grid(2, 2, |u, v| (Vec3::new(u - 0.45, 0.0, v - 0.45), RED, 1.0));
+        let alphas = |shadow| {
+            let picture = render(&mesh, &view(0.0, shadow), 0.0);
+            picture.rgba.chunks(4).map(|p| p[3]).collect::<Vec<_>>()
+        };
+        assert_eq!(alphas(0.6), alphas(0.0));
     }
 
     #[test]
