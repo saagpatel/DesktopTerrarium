@@ -100,7 +100,13 @@ struct Axes {
 impl Axes {
     fn looking_from(towards: Vec3) -> Self {
         let towards = towards.normalize();
-        let right = Vec3::Z.cross(towards).normalize_or(Vec3::X);
+        // Seen from straight above there is no sideways to work out: then it is X, as for the viewer.
+        let sideways = Vec3::Z.cross(towards);
+        let right = if sideways.length() > 1e-4 {
+            sideways.normalize()
+        } else {
+            Vec3::X
+        };
         Self {
             right,
             up: towards.cross(right),
@@ -140,7 +146,8 @@ fn fill_triangle(
             let wa = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area;
             let wb = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area;
             let wc = 1.0 - wa - wb;
-            if wa >= 0.0 && wb >= 0.0 && wc >= 0.0 {
+            // Rounding must not leave a sample on a shared edge out of both triangles.
+            if wa >= -1e-5 && wb >= -1e-5 && wc >= -1e-5 {
                 let depth = wa * a.z + wb * b.z + wc * c.z;
                 pixel(y * width + x, depth, [wa, wb, wc]);
             }
@@ -432,6 +439,50 @@ mod tests {
         };
         let (open, covered) = (brightness(false), brightness(true));
         assert!(open > covered + 40, "open {open}, covered {covered}");
+    }
+
+    #[test]
+    fn up_is_up_and_right_is_right_from_every_height() {
+        let mut mesh = Mesh::default();
+        // Behind and to the right of the origin, and higher than it.
+        mesh.add_grid(2, 2, |u, v| {
+            (Vec3::new(0.8 + u * 0.4, 0.4 + v * 0.4, 0.4), RED, 1.0)
+        });
+        for elevation in [0.3, 1.0, 1.5, std::f32::consts::FRAC_PI_2] {
+            let picture = render(&mesh, &view(elevation, 0.0), 0.0);
+            let seen: Vec<_> = (0..20 * 40)
+                .filter(|at| picture.rgba[at * 4 + 3] > 0)
+                .collect();
+            assert!(!seen.is_empty());
+            assert!(
+                seen.iter().all(|at| at % 40 > 24 && at / 40 < 10),
+                "{elevation}"
+            );
+        }
+    }
+
+    #[test]
+    fn neighbouring_triangles_leave_no_gap() {
+        let mut mesh = Mesh::default();
+        mesh.add_grid(9, 9, |u, v| (Vec3::new(u - 0.5, 0.0, v - 0.5), RED, 1.0));
+        for step in 0..60 {
+            let scale = 14.0 + step as f32 * 0.07;
+            let picture = render(
+                &mesh,
+                &View {
+                    scale,
+                    ..view(0.0, 0.0)
+                },
+                0.0,
+            );
+            for (x, y) in (15..25).flat_map(|x| (5..15).map(move |y| (x, y))) {
+                assert_eq!(
+                    pixel(&picture, x, y)[3],
+                    255,
+                    "scale {scale}, pixel {x},{y}"
+                );
+            }
+        }
     }
 
     #[test]

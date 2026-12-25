@@ -110,7 +110,12 @@ pub fn soil(seed: u64, pixels_per_point: f32) -> Picture {
             gravel * pebbles(u * 92.0, v * 9.5, seed ^ 8)
         };
         let top = soil_height(x, y, seed);
-        let z = top - (SOIL_DEPTH + top) * v;
+        // The side reaches a little above the rim of the top, which has fewer points.
+        let z = if v == 0.0 {
+            top + 0.02
+        } else {
+            top - (SOIL_DEPTH + top) * v
+        };
         // Glass curves away from the light at both sides.
         let turned = (-turn.sin()).max(0.0);
         (Vec3::new(x, y, z), color, 0.35 + 0.55 * turned)
@@ -264,6 +269,24 @@ mod tests {
             assert!(alpha_in_the_middle(&glass) < 90);
             assert_eq!(glass.rgba[3], 0, "the corner is outside the jar");
             assert!(alphas(&glass).any(|alpha| alpha > 60), "no rim to be seen");
+        }
+    }
+
+    #[test]
+    fn the_soil_has_no_hole_between_its_edges() {
+        for seed in 0..3 {
+            let soil = soil(seed, 1.0);
+            for x in 0..soil.width {
+                let column = (0..soil.height).map(|y| soil.rgba[(y * soil.width + x) * 4 + 3]);
+                let solid: Vec<_> = column
+                    .enumerate()
+                    .filter(|(_, a)| *a == 255)
+                    .map(|(y, _)| y)
+                    .collect();
+                if let (Some(first), Some(last)) = (solid.first(), solid.last()) {
+                    assert_eq!(last - first + 1, solid.len(), "seed {seed}, column {x}");
+                }
+            }
         }
     }
 
