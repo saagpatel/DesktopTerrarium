@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - Growth and the day cycle no longer slow to half speed behind other windows.
+- The window title says when the garden is not being saved.
 - Closing the window saves the garden, and it is also saved every minute instead of every five.
 
 - Initial release
