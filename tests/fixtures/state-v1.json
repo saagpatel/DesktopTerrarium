@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "created_at": "2026-03-01T17:00:00+00:00",
+  "plants": [
+    { "species": "Fern", "stage": 4, "growth_progress": 1.0 },
+    { "species": "Moss", "stage": 4, "growth_progress": 1.0 },
+    { "species": "Succulent", "stage": 3, "growth_progress": 0.25 }
+  ],
+  "total_active_secs": 81234.5,
+  "longest_focus_streak_secs": 5400.25,
+  "weather": "Fog",
+  "time_of_day_phase": 2
+}

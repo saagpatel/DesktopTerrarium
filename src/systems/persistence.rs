@@ -1,6 +1,9 @@
 use crate::components::Plant;
 use crate::errors::TerrariumError;
-use crate::resources::{BehaviorSignals, TerrariumPersistentState, TimeOfDay, WeatherState};
+use crate::resources::{
+    BehaviorSignals, TerrariumPersistentState, TerrariumStateV1, TimeOfDay, WeatherState,
+};
+use crate::systems::garden::active_secs_after;
 use bevy::prelude::*;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -9,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const STATE_DIR_NAME: &str = "com.desktopterrarium.app";
 const STATE_FILE_NAME: &str = "state.json";
-const SUPPORTED_STATE_VERSION: u32 = 1;
+const SUPPORTED_STATE_VERSION: u32 = 2;
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Resource)]
@@ -18,9 +21,18 @@ pub struct PersistenceControl {
     save_allowed: bool,
 }
 
+/// Shows the garden as it would be after this many four-hour days. Reads the
+/// real save for its seeds and never writes anything.
+#[derive(Resource, Clone, Copy)]
+pub struct GrowthPreview {
+    pub days: f64,
+}
+
 enum LoadOutcome {
     Missing,
     Loaded(TerrariumPersistentState),
+    /// Read from the first format, whose file has been backed up.
+    Migrated(TerrariumPersistentState),
     Rejected(TerrariumError),
 }
 
@@ -46,15 +58,41 @@ fn state_path(dir: &Path) -> PathBuf {
 
 pub fn setup_persistence(
     mut commands: Commands,
-    mut plants: Query<(&mut Plant, &mut Sprite)>,
+    mut plants: Query<&mut Plant>,
     mut behavior: ResMut<BehaviorSignals>,
     mut weather: ResMut<WeatherState>,
     mut time_of_day: ResMut<TimeOfDay>,
-    asset_server: Res<AssetServer>,
+    preview: Option<Res<GrowthPreview>>,
 ) {
+    if let Some(preview) = preview {
+        let mut state = peek_state().unwrap_or_default();
+        state.total_active_secs = active_secs_after(preview.days);
+        commands.insert_resource(PersistenceControl {
+            timer: Timer::from_seconds(300.0, TimerMode::Repeating),
+            save_allowed: false,
+        });
+        apply_loaded_state(
+            &state,
+            &mut plants,
+            &mut behavior,
+            &mut weather,
+            &mut time_of_day,
+        );
+        commands.insert_resource(state);
+        return;
+    }
+
+    // New seeds are written at once, so a crash cannot swap the plants.
+    let first_save = |state: TerrariumPersistentState| {
+        if let Err(error) = save_state(&state) {
+            warn!("Failed to save the new garden: {error}");
+        }
+        (state, true)
+    };
     let (state, save_allowed) = match load_state() {
         Ok(LoadOutcome::Loaded(state)) => (state, true),
-        Ok(LoadOutcome::Missing) => (TerrariumPersistentState::default(), true),
+        Ok(LoadOutcome::Migrated(state)) => first_save(state),
+        Ok(LoadOutcome::Missing) => first_save(TerrariumPersistentState::default()),
         Ok(LoadOutcome::Rejected(error)) => {
             warn!("Rejected persisted state; preserving it and using defaults: {error}");
             (TerrariumPersistentState::default(), false)
@@ -76,7 +114,6 @@ pub fn setup_persistence(
         &mut behavior,
         &mut weather,
         &mut time_of_day,
-        &asset_server,
     );
 
     commands.insert_resource(state);
@@ -84,20 +121,17 @@ pub fn setup_persistence(
 
 fn apply_loaded_state(
     state: &TerrariumPersistentState,
-    plants: &mut Query<(&mut Plant, &mut Sprite)>,
+    plants: &mut Query<&mut Plant>,
     behavior: &mut BehaviorSignals,
     weather: &mut WeatherState,
     time_of_day: &mut TimeOfDay,
-    asset_server: &AssetServer,
 ) {
-    for (mut plant, mut sprite) in plants.iter_mut() {
+    for mut plant in plants.iter_mut() {
         let slot = plant.slot as usize;
         if slot < state.plants.len() {
             let saved = &state.plants[slot];
             plant.species = saved.species;
-            plant.stage = saved.stage.min(4);
-            plant.growth_progress = saved.growth_progress.clamp(0.0, 1.0);
-            sprite.image = asset_server.load(plant_sprite_path(plant.species, plant.stage));
+            plant.seed = saved.seed;
         }
     }
 
@@ -112,10 +146,6 @@ fn apply_loaded_state(
 
     time_of_day.phase = state.time_of_day_phase % 4;
     time_of_day.progress = 0.0;
-}
-
-fn plant_sprite_path(species: crate::components::PlantSpecies, stage: u8) -> String {
-    format!("plants/{}_stage{}.png", species.asset_name(), stage.min(4))
 }
 
 pub fn save_state_system(
@@ -222,8 +252,7 @@ fn update_persistent_state(
         let slot = plant.slot as usize;
         if slot < persistent_state.plants.len() {
             persistent_state.plants[slot].species = plant.species;
-            persistent_state.plants[slot].stage = plant.stage.min(4);
-            persistent_state.plants[slot].growth_progress = plant.growth_progress.clamp(0.0, 1.0);
+            persistent_state.plants[slot].seed = plant.seed;
         }
     }
 
@@ -242,6 +271,76 @@ fn load_state() -> Result<LoadOutcome, TerrariumError> {
     load_state_from_dir(&dir)
 }
 
+/// The saved garden, read without creating, copying or changing any file.
+fn peek_state() -> Option<TerrariumPersistentState> {
+    let json = std::fs::read_to_string(state_path(&dirs::data_dir()?.join(STATE_DIR_NAME))).ok()?;
+    parse_state(&json).ok().map(|(state, _)| state)
+}
+
+/// Reads either format. The flag says whether it was the first one.
+fn parse_state(json: &str) -> Result<(TerrariumPersistentState, bool), TerrariumError> {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    let unreadable = |source| TerrariumError::StateDeserializeFailed { source };
+
+    let found = serde_json::from_str::<Header>(json)
+        .map_err(unreadable)?
+        .version;
+    if found > SUPPORTED_STATE_VERSION {
+        return Err(TerrariumError::UnsupportedStateVersion {
+            found,
+            supported: SUPPORTED_STATE_VERSION,
+        });
+    }
+    let first_format = found < 2;
+    let mut state = if first_format {
+        serde_json::from_str::<TerrariumStateV1>(json)
+            .map_err(unreadable)?
+            .into()
+    } else {
+        serde_json::from_str::<TerrariumPersistentState>(json).map_err(unreadable)?
+    };
+    if state.created_at.is_empty() {
+        state.created_at = chrono::Utc::now().to_rfc3339();
+    }
+    state.time_of_day_phase %= 4;
+    state.total_active_secs = state.total_active_secs.max(0.0);
+    state.longest_focus_streak_secs = state.longest_focus_streak_secs.max(0.0);
+    Ok((state, first_format))
+}
+
+/// Copies the old save aside under the first free name and checks the copy.
+fn back_up_first_format(dir: &Path, json: &str) -> Result<(), TerrariumError> {
+    for number in 1..1000 {
+        let path = dir.join(match number {
+            1 => "state.v1.json".to_string(),
+            n => format!("state.v1.{n}.json"),
+        });
+        let failed = |source| TerrariumError::StateWriteFailed {
+            path: path.display().to_string(),
+            source,
+        };
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(json.as_bytes()).map_err(failed)?;
+                return file.sync_all().map_err(failed);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if std::fs::read(&path).is_ok_and(|kept| kept == json.as_bytes()) {
+                    return Ok(());
+                }
+            }
+            Err(error) => return Err(failed(error)),
+        }
+    }
+    Err(TerrariumError::StateWriteFailed {
+        path: dir.display().to_string(),
+        source: std::io::Error::other("no free name for the backup"),
+    })
+}
+
 fn load_state_from_dir(dir: &Path) -> Result<LoadOutcome, TerrariumError> {
     let final_path = state_path(dir);
 
@@ -249,39 +348,20 @@ fn load_state_from_dir(dir: &Path) -> Result<LoadOutcome, TerrariumError> {
         return Ok(LoadOutcome::Missing);
     }
 
-    let loaded = (|| {
-        let json = std::fs::read_to_string(&final_path).map_err(|source| {
-            TerrariumError::StateReadFailed {
-                path: final_path.display().to_string(),
-                source,
-            }
-        })?;
-        let mut state: TerrariumPersistentState = serde_json::from_str(&json)
-            .map_err(|source| TerrariumError::StateDeserializeFailed { source })?;
-        if state.version > SUPPORTED_STATE_VERSION {
-            return Err(TerrariumError::UnsupportedStateVersion {
-                found: state.version,
-                supported: SUPPORTED_STATE_VERSION,
-            });
-        }
-        if state.version == 0 {
-            state.version = SUPPORTED_STATE_VERSION;
-        }
-        if state.created_at.is_empty() {
-            state.created_at = chrono::Utc::now().to_rfc3339();
-        }
-        state.time_of_day_phase %= 4;
-        for plant in &mut state.plants {
-            plant.stage = plant.stage.min(4);
-            plant.growth_progress = plant.growth_progress.clamp(0.0, 1.0);
-        }
-        state.total_active_secs = state.total_active_secs.max(0.0);
-        state.longest_focus_streak_secs = state.longest_focus_streak_secs.max(0.0);
-        Ok(state)
-    })();
+    let loaded = std::fs::read_to_string(&final_path)
+        .map_err(|source| TerrariumError::StateReadFailed {
+            path: final_path.display().to_string(),
+            source,
+        })
+        .and_then(|json| Ok((parse_state(&json)?, json)));
 
     match loaded {
-        Ok(state) => Ok(LoadOutcome::Loaded(state)),
+        Ok(((state, false), _)) => Ok(LoadOutcome::Loaded(state)),
+        Ok(((state, true), json)) => {
+            // Without a backup the caller must not write the new format.
+            back_up_first_format(dir, &json)?;
+            Ok(LoadOutcome::Migrated(state))
+        }
         Err(error) => {
             let rejected_path = final_path.with_extension("json.rejected");
             if let Err(copy_error) = std::fs::copy(&final_path, &rejected_path) {
@@ -398,8 +478,7 @@ mod tests {
             ..Default::default()
         };
         state.plants[1].species = PlantSpecies::Succulent;
-        state.plants[1].stage = 4;
-        state.plants[1].growth_progress = 1.0;
+        state.plants[1].seed = 77;
 
         save_state_to_dir(&dir, &state).expect("save should succeed");
         let loaded = match load_state_from_dir(&dir).expect("load should succeed") {
@@ -407,15 +486,14 @@ mod tests {
             _ => panic!("state should be loaded"),
         };
 
-        assert_eq!(loaded.version, 1);
+        assert_eq!(loaded.version, 2);
         assert_eq!(loaded.created_at, "2026-01-01T00:00:00Z");
         approx_eq(loaded.total_active_secs, 123.5);
         approx_eq(loaded.longest_focus_streak_secs, 99.25);
         assert_eq!(loaded.weather, WeatherType::Rain);
         assert_eq!(loaded.time_of_day_phase, 3);
         assert_eq!(loaded.plants[1].species, PlantSpecies::Succulent);
-        assert_eq!(loaded.plants[1].stage, 4);
-        assert!((loaded.plants[1].growth_progress - 1.0).abs() < 1e-9);
+        assert_eq!(loaded.plants[1].seed, 77);
 
         cleanup(&dir);
     }
@@ -427,7 +505,7 @@ mod tests {
 
         let final_path = state_path(&dir);
         let payload = r#"{
-  "version": 2,
+  "version": 3,
   "created_at": "2026-01-01T00:00:00Z",
   "plants": [
     {"species": "Fern", "stage": 0, "growth_progress": 0.0},
@@ -443,8 +521,8 @@ mod tests {
 
         match load_state_from_dir(&dir).expect("load outcome") {
             LoadOutcome::Rejected(TerrariumError::UnsupportedStateVersion { found, supported }) => {
-                assert_eq!(found, 2);
-                assert_eq!(supported, 1);
+                assert_eq!(found, 3);
+                assert_eq!(supported, 2);
             }
             _ => panic!("expected UnsupportedStateVersion"),
         }
@@ -467,7 +545,7 @@ mod tests {
     fn rejected_saves_are_preserved_through_autosave() {
         let corrupt = b"{not valid json";
         let future_state = TerrariumPersistentState {
-            version: 2,
+            version: 3,
             ..Default::default()
         };
         let future = serde_json::to_vec(&future_state).expect("serialize future state");
@@ -535,19 +613,71 @@ mod tests {
         cleanup(&dir);
     }
 
+    const FIRST_FORMAT: &str = include_str!("../../tests/fixtures/state-v1.json");
+
     #[test]
-    fn every_restored_species_stage_maps_to_its_sprite() {
-        for species in [
-            PlantSpecies::Fern,
-            PlantSpecies::Moss,
-            PlantSpecies::Succulent,
-        ] {
-            for stage in 0..=4 {
-                assert_eq!(
-                    plant_sprite_path(species, stage),
-                    format!("plants/{}_stage{}.png", species.asset_name(), stage)
-                );
-            }
+    fn an_old_garden_keeps_its_time_and_is_backed_up_first() {
+        let dir = test_dir("migrate");
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        std::fs::write(state_path(&dir), FIRST_FORMAT).expect("write old save");
+
+        let state = match load_state_from_dir(&dir).expect("load outcome") {
+            LoadOutcome::Migrated(state) => state,
+            _ => panic!("the old format should migrate"),
+        };
+        approx_eq(state.total_active_secs, 81_234.5);
+        approx_eq(state.longest_focus_streak_secs, 5_400.25);
+        assert_eq!(state.created_at, "2026-03-01T17:00:00+00:00");
+        assert_eq!(state.weather, WeatherType::Fog);
+        assert_eq!(state.time_of_day_phase, 2);
+        assert_eq!(state.plants[2].species, PlantSpecies::Succulent);
+
+        // Loading has not touched the save, and the backup is exact.
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect(name);
+        assert_eq!(read("state.json"), FIRST_FORMAT);
+        assert_eq!(read("state.v1.json"), FIRST_FORMAT);
+
+        save_state_to_dir(&dir, &state).expect("save new format");
+        let again = match load_state_from_dir(&dir).expect("load outcome") {
+            LoadOutcome::Loaded(state) => state,
+            _ => panic!("the new format should load"),
+        };
+        approx_eq(again.total_active_secs, 81_234.5);
+        for (kept, plant) in state.plants.iter().zip(&again.plants) {
+            assert_eq!(kept.seed, plant.seed);
         }
+        assert_eq!(read("state.v1.json"), FIRST_FORMAT);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_second_old_save_never_replaces_the_first_backup() {
+        let dir = test_dir("second_backup");
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        std::fs::write(dir.join("state.v1.json"), "kept").expect("write earlier backup");
+        std::fs::write(state_path(&dir), FIRST_FORMAT).expect("write old save");
+
+        for _ in 0..2 {
+            let outcome = load_state_from_dir(&dir).expect("load outcome");
+            assert!(matches!(outcome, LoadOutcome::Migrated(_)));
+        }
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).expect(name);
+        assert_eq!(read("state.v1.json"), "kept");
+        assert_eq!(read("state.v1.2.json"), FIRST_FORMAT);
+        assert!(!dir.join("state.v1.3.json").exists());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn a_damaged_old_save_stays_untouched() {
+        let dir = test_dir("damaged");
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let damaged = &FIRST_FORMAT[..FIRST_FORMAT.len() / 2];
+        std::fs::write(state_path(&dir), damaged).expect("write damaged save");
+        let outcome = load_state_from_dir(&dir).expect("load outcome");
+        assert!(matches!(outcome, LoadOutcome::Rejected(_)));
+        let kept = std::fs::read_to_string(state_path(&dir)).expect("read save");
+        assert_eq!(kept, damaged);
+        cleanup(&dir);
     }
 }

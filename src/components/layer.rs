@@ -8,8 +8,10 @@ pub struct SceneLayer {
     pub depth_factor: f32,
 }
 
-#[derive(Component)]
-pub struct TimeVariantTag {
-    pub layer_id: u8, // e.g., 0 = glass_container, 1 = soil
-    pub phase: u8,    // 0=morning, 1=day, 2=evening, 3=night
+/// What the time of day does to a sprite: the wall gets darker at night than
+/// the things inside the jar, so the garden stays readable.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DayLight {
+    Garden,
+    Wall,
 }

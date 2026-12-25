@@ -4,15 +4,15 @@
 
 > Stay focused long enough and a butterfly appears. Your terrarium knows if you've been slacking.
 
-Desktop Terrarium is a native desktop app (800×600, resizable) that renders a layered 2D terrarium scene using the Bevy game engine. The scene evolves based on your real keyboard and mouse activity and an internal clock — plants grow through life stages, weather transitions between four states with particle effects, and critters visit when you stay focused.
+Desktop Terrarium is a native desktop app (800×600, resizable) that renders a layered 2D terrarium scene using the Bevy game engine. The scene evolves based on your real keyboard and mouse activity and an internal clock — a fern, moss and a succulent grow from rules over about three weeks, weather transitions between four states with particle effects, and critters visit when you stay focused.
 
 ## Features
 
-- **Activity-driven growth** — three plant species (Fern, Moss, Succulent) advance through growth stages; idle time detected via macOS CoreGraphics
+- **Activity-driven growth** — a fern unrolls, moss creeps over the soil and a succulent builds its spiral. They grow only while you are active, and are full-grown after about 84 active hours (three weeks at four hours a day). Each garden has its own seeds, so no two look alike. Idle time is detected via macOS CoreGraphics
 - **Dynamic weather** — Clear, Fog, Rain, and Wind states cycle over 5-minute phases with 30-second particle-effect transitions
 - **Critter visits** — butterfly appears after 30 consecutive focus minutes; beetle visits randomly during active time
-- **Time-of-day cycle** — morning, day, evening, night phases crossfade layered sprites
-- **Parallax layers** — scene layers move at different depths as the window is interacted with
+- **Time-of-day cycle** — the light over the jar moves through morning, day, evening and night
+- **Parallax** — the wall slides a little behind the jar as the pointer moves
 - **Persistent state** — plant growth, weather, and activity stats saved every 5 minutes and on clean exit to the system data directory
 
 ## Quick Start
@@ -31,6 +31,9 @@ cd DesktopTerrarium
 ```bash
 # Run
 cargo run --locked
+
+# Look N days ahead. The saved garden is read but never changed.
+cargo run --locked -- --days 21
 
 # Release build
 cargo build --locked --release
@@ -51,13 +54,12 @@ cargo build --locked --release
 ### Known risks
 
 - Idle detection depends on macOS CoreGraphics. Other targets use an always-active fallback.
-- Terrarium state persists to the platform data directory; do not reset personal state for a manual check.
+- Terrarium state persists to the platform data directory; do not reset personal state for a manual check. The first run after the save format changed keeps the old file beside it as `state.v1.json`.
 - `.artifacts/` and `.perf-results/` contain tracked generated outputs and should not be swept into unrelated source commits.
-- Plant art is currently placeholder art: all 15 plant stage images share identical image data.
 
 ### Next steps
 
-- Replace the identical placeholder plant artwork with distinct species and stage art.
+- Replace the placeholder critter and weather sprites.
 
 ## Verification
 
