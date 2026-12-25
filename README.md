@@ -49,7 +49,7 @@ cargo build --locked --release
 | Layer | Technology |
 |-------|------------|
 | Language | Rust 2021 |
-| Engine | Bevy 0.19 |
+| Engine | Bevy 0.20 |
 | Serialization | serde + serde_json |
 | Persistence | JSON via `dirs` (platform data dir) |
 | Idle detection | macOS CoreGraphics — CGEventSourceSecondsSinceLastEventType |
