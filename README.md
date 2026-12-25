@@ -13,7 +13,7 @@ Desktop Terrarium is a native desktop app (800×600, resizable) that renders a l
 - **Critter visits** — butterfly appears after 30 consecutive focus minutes; beetle visits randomly during active time
 - **Time-of-day cycle** — the light over the jar moves through morning, day, evening and night
 - **Parallax** — the wall slides a little behind the jar as the pointer moves
-- **Persistent state** — plant growth, weather, and activity stats saved every minute and when the window closes to the system data directory
+- **Persistent state** — plant growth, weather, and activity stats saved every minute and when the window closes to the system data directory. A save that cannot be read is kept, and the window title then says that nothing is saved
 
 ## Quick Start
 

@@ -19,6 +19,7 @@ impl Plugin for TerrariumPlugin {
                 (
                     systems::setup::setup_scene,
                     systems::persistence::setup_persistence,
+                    systems::persistence::say_when_not_saving,
                     systems::rain::setup_rain_assets,
                     systems::fog::setup_fog_assets,
                     systems::wind::setup_wind_assets,

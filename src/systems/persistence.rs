@@ -5,6 +5,7 @@ use crate::resources::{
 };
 use crate::systems::garden::active_secs_after;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ const STATE_FILE_NAME: &str = "state.json";
 const SUPPORTED_STATE_VERSION: u32 = 2;
 /// Quitting with Cmd+Q ends the app without another frame, so this is the most it can lose.
 const SAVE_EVERY_SECS: f32 = 60.0;
+const NOT_SAVING: &str = " (not saving: the saved garden could not be read or copied)";
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Resource)]
@@ -158,6 +160,21 @@ fn apply_loaded_state(
 
     time_of_day.phase = state.time_of_day_phase % 4;
     time_of_day.progress = 0.0;
+}
+
+/// The log is out of sight for most people, so the window says it as well. A preview never saves,
+/// and whoever starts one asked for that.
+pub fn say_when_not_saving(
+    control: Res<PersistenceControl>,
+    preview: Option<Res<GrowthPreview>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    if control.save_allowed || preview.is_some() {
+        return;
+    }
+    for mut window in &mut windows {
+        window.title.push_str(NOT_SAVING);
+    }
 }
 
 pub fn save_state_system(
@@ -450,6 +467,32 @@ mod tests {
     use crate::components::PlantSpecies;
     use crate::resources::WeatherType;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn the_window_says_when_the_garden_is_not_saved() {
+        let title = |save_allowed, preview: bool| {
+            let mut app = App::new();
+            app.insert_resource(PersistenceControl {
+                timer: Timer::from_seconds(SAVE_EVERY_SECS, TimerMode::Repeating),
+                save_allowed,
+                dir: None,
+            })
+            .add_systems(Update, say_when_not_saving);
+            if preview {
+                app.insert_resource(GrowthPreview { days: 1.0 });
+            }
+            let window = Window {
+                title: "Garden".to_string(),
+                ..default()
+            };
+            let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+            app.update();
+            app.world().get::<Window>(window).unwrap().title.clone()
+        };
+        assert_eq!(title(false, false), format!("Garden{NOT_SAVING}"));
+        assert_eq!(title(true, false), "Garden");
+        assert_eq!(title(false, true), "Garden");
+    }
 
     fn approx_eq(lhs: f64, rhs: f64) {
         assert!((lhs - rhs).abs() < 1e-9, "left={lhs}, right={rhs}");
