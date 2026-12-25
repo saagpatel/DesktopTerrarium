@@ -11,7 +11,6 @@ impl Plugin for TerrariumPlugin {
             .init_resource::<WeatherState>()
             .init_resource::<BehaviorSignals>()
             .init_resource::<systems::IdleSource>()
-            .add_message::<PlantStageChanged>()
             .add_message::<CritterArrived>()
             .add_message::<CritterDeparted>()
             .add_message::<WeatherChanged>()
@@ -33,11 +32,14 @@ impl Plugin for TerrariumPlugin {
                     (
                         systems::behavior_tracker::behavior_tracker_system,
                         systems::plant_growth::plant_growth_system,
+                        systems::plant_growth::start_plant_drawings,
+                        systems::plant_growth::finish_plant_drawings,
                     )
                         .chain(),
+                    systems::setup::finish_still_drawings,
                     systems::parallax::parallax_system,
                     systems::time_of_day::time_of_day_system,
-                    systems::plant_growth::handle_plant_stage_changes,
+                    systems::plant_growth::sway_ferns,
                     systems::weather_transition::weather_transition_system,
                     systems::rain::rain_spawn_system,
                     systems::rain::rain_update_system,

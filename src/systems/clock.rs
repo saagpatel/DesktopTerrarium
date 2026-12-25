@@ -15,8 +15,8 @@ pub fn elapsed_secs(time: &Time<Real>) -> f64 {
 #[cfg(test)]
 mod tests {
     use crate::components::{Plant, PlantSpecies};
-    use crate::events::PlantStageChanged;
     use crate::resources::{BehaviorSignals, TimeOfDay};
+    use crate::systems::garden::age_after;
     use crate::systems::{
         behavior_tracker_system, plant_growth_system, time_of_day_system, IdleSource,
     };
@@ -33,7 +33,6 @@ mod tests {
             .insert_resource(IdleSource(|| Ok(0.0)))
             .init_resource::<BehaviorSignals>()
             .init_resource::<TimeOfDay>()
-            .add_message::<PlantStageChanged>()
             .add_systems(
                 Update,
                 (
@@ -47,9 +46,10 @@ mod tests {
             .world_mut()
             .spawn(Plant {
                 species: PlantSpecies::Fern,
-                stage: 0,
-                growth_progress: 0.0,
+                seed: 1,
+                age: 0.0,
                 slot: 0,
+                drawn: None,
             })
             .id();
         // The first frame only starts the clock.
@@ -64,7 +64,7 @@ mod tests {
 
     fn read(app: &App, plant: Entity) -> (f32, f64, f32) {
         (
-            app.world().get::<Plant>(plant).unwrap().growth_progress,
+            app.world().get::<Plant>(plant).unwrap().age,
             app.world().resource::<BehaviorSignals>().total_active_secs,
             app.world().resource::<TimeOfDay>().progress,
         )
@@ -76,7 +76,12 @@ mod tests {
         let behind = run(Duration::from_millis(500), 120);
         assert!((front.1 - 60.0).abs() < 1e-3, "active {}", front.1);
         assert!((behind.1 - 60.0).abs() < 1e-3, "active {}", behind.1);
-        assert!((front.0 - behind.0).abs() < 1e-4, "{front:?} {behind:?}");
+        // A minute of growth is tiny, so compare it with what a minute should bring.
+        let minute = age_after(60.0);
+        assert!(minute > 0.0);
+        for (growth, _, _) in [front, behind] {
+            assert!((growth / minute - 1.0).abs() < 1e-3, "{growth} {minute}");
+        }
         assert!((front.2 - behind.2).abs() < 1e-4, "{front:?} {behind:?}");
     }
 

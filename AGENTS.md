@@ -5,7 +5,8 @@ Desktop Terrarium is a native Bevy 0.19 app that grows a layered terrarium from 
 # Layout
 
 - `src/components`, `src/resources`, `src/events`, and `src/systems` contain Bevy application code.
-- `assets/` contains runtime sprites and particles.
+- `src/art` draws the plants, soil, jar and wall in code. It knows nothing about Bevy apart from its vector type.
+- `assets/` contains the critter and particle sprites.
 - `scripts/check_local_artifacts.sh` guards tracked local build artifacts.
 - `Cargo.toml` and `Cargo.lock` define the Rust package and locked dependency graph.
 

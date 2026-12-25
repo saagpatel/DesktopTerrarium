@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>One degree</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center;
+    gap: 14px; background: #464a48; color: #f1f4f2; font: 16px/1.5 system-ui, sans-serif; }
+  img { width: min(520px, 94vw); }
+  input { width: min(420px, 86vw); accent-color: #9cc3a0; }
+  output { font-size: 28px; font-variant-numeric: tabular-nums; }
+  p { margin: 0; max-width: 34em; text-align: center; min-height: 3em; }
+</style>
+<img id="plant" alt="">
+<output id="shown" for="angle"></output>
+<input id="angle" type="range" min="0" step="1" aria-label="Angle between one leaf and the next">
+<p id="note"></p>
+<script>
+  const angles = "ANGLES".split(",");
+  const slider = document.getElementById("angle");
+  const frames = angles.map((a) => Object.assign(new Image(), { src: `dial-${a}.png` }));
+  slider.max = angles.length - 1;
+  slider.value = angles.indexOf("137.5");
+  const notes = {
+    137.5: "The golden angle. No two leaves line up, so they fill the circle.",
+    138.5: "One degree more. Every thirteenth leaf lands behind another: 13 arms.",
+  };
+  function show() {
+    const angle = angles[slider.value];
+    const text = `${angle} degrees`;
+    document.getElementById("plant").src = frames[slider.value].src;
+    document.getElementById("plant").alt = `A grown succulent seen from above, leaves ${text} apart`;
+    document.getElementById("shown").textContent = text;
+    document.getElementById("note").textContent = notes[angle] ?? "";
+    slider.setAttribute("aria-valuetext", text);
+  }
+  slider.addEventListener("input", show);
+  show();
+</script>
+</html>
