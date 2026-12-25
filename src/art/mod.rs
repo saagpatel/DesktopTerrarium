@@ -4,7 +4,10 @@
 pub mod math {
     pub use bevy::math::Vec3;
 }
+pub mod fern;
+pub mod moss;
 pub mod raster;
+pub mod scene;
 pub mod succulent;
 
 /// Slow start, slow finish.
@@ -45,10 +48,14 @@ mod tests {
     /// Age and seed in, plant out.
     type Grower = fn(f32, u64) -> Mesh;
 
-    fn growers() -> [(&'static str, Grower); 1] {
-        [("succulent", |age, seed| {
-            succulent::succulent(age, seed, succulent::GOLDEN_ANGLE_DEGREES)
-        })]
+    fn growers() -> [(&'static str, Grower); 3] {
+        [
+            ("fern", fern::fern),
+            ("moss", moss::moss),
+            ("succulent", |age, seed| {
+                succulent::succulent(age, seed, succulent::GOLDEN_ANGLE_DEGREES)
+            }),
+        ]
     }
 
     fn points(mesh: &Mesh) -> Vec<[u32; 3]> {
