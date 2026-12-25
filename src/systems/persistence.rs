@@ -125,7 +125,7 @@ pub fn save_state_system(
     behavior: Res<BehaviorSignals>,
     weather: Res<WeatherState>,
     time_of_day: Res<TimeOfDay>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
 ) {
     control.timer.tick(time.delta());
 

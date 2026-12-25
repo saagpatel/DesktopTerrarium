@@ -10,6 +10,7 @@ impl Plugin for TerrariumPlugin {
         app.init_resource::<TimeOfDay>()
             .init_resource::<WeatherState>()
             .init_resource::<BehaviorSignals>()
+            .init_resource::<systems::IdleSource>()
             .add_message::<PlantStageChanged>()
             .add_message::<CritterArrived>()
             .add_message::<CritterDeparted>()
@@ -29,6 +30,12 @@ impl Plugin for TerrariumPlugin {
             .add_systems(
                 Update,
                 (
+                    (
+                        systems::behavior_tracker::behavior_tracker_system,
+                        systems::plant_growth::plant_growth_system,
+                        systems::critter_spawner::critter_spawner_system,
+                    )
+                        .chain(),
                     systems::parallax::parallax_system,
                     systems::time_of_day::time_of_day_system,
                     systems::plant_growth::handle_plant_stage_changes,
@@ -39,17 +46,9 @@ impl Plugin for TerrariumPlugin {
                     systems::fog::fog_update_system,
                     systems::wind::wind_spawn_system,
                     systems::wind::wind_update_system,
-                    systems::critter_spawner::critter_spawner_system,
                     systems::critter_movement::critter_movement_system,
                     systems::persistence::save_state_system,
                     systems::persistence::save_state_on_exit_system,
-                ),
-            )
-            .add_systems(
-                FixedUpdate,
-                (
-                    systems::plant_growth::plant_growth_system,
-                    systems::behavior_tracker::behavior_tracker_system,
                 ),
             );
     }

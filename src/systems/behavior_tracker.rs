@@ -1,5 +1,6 @@
 use crate::errors::TerrariumError;
 use crate::resources::{ActivityStatus, BehaviorSignals};
+use crate::systems::elapsed_secs;
 use bevy::prelude::*;
 
 const ACTIVE_IDLE_THRESHOLD_SECS: f64 = 120.0;
@@ -82,14 +83,23 @@ fn update_behavior_from_idle_outcome(
     }
 }
 
+/// Where idle time is read from. Tests swap in a fixed answer.
+#[derive(Resource)]
+pub struct IdleSource(pub fn() -> Result<f64, TerrariumError>);
+
+impl Default for IdleSource {
+    fn default() -> Self {
+        Self(get_system_idle_secs)
+    }
+}
+
 pub fn behavior_tracker_system(
     mut behavior: ResMut<BehaviorSignals>,
-    time: Res<Time>,
+    idle_source: Res<IdleSource>,
+    time: Res<Time<Real>>,
     mut previous_status: Local<Option<ActivityStatus>>,
 ) {
-    let elapsed_secs = time.delta_secs_f64();
-
-    update_behavior_from_idle_outcome(&mut behavior, get_system_idle_secs(), elapsed_secs);
+    update_behavior_from_idle_outcome(&mut behavior, (idle_source.0)(), elapsed_secs(&time));
     if previous_status.is_none_or(|status| status != behavior.activity) {
         match behavior.activity {
             ActivityStatus::Unavailable => {
