@@ -50,8 +50,8 @@ impl Plugin for TerrariumPlugin {
                     systems::wind::wind_update_system,
                     systems::critter_movement::critter_movement_system,
                     systems::persistence::save_state_system,
-                    systems::persistence::save_state_on_exit_system,
                 ),
             );
+        systems::persistence::save_on_exit(app);
     }
 }

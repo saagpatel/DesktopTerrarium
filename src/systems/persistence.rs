@@ -19,6 +19,8 @@ static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub struct PersistenceControl {
     timer: Timer,
     save_allowed: bool,
+    /// Another folder than the usual one, for tests.
+    dir: Option<PathBuf>,
 }
 
 /// Shows the garden as it would be after this many four-hour days. Reads the
@@ -33,6 +35,8 @@ enum LoadOutcome {
     Loaded(TerrariumPersistentState),
     /// Read from the first format, whose file has been backed up.
     Migrated(TerrariumPersistentState),
+    /// Read from the first format, but there is no backup, so nothing may be written over it.
+    NotBackedUp(TerrariumPersistentState, TerrariumError),
     Rejected(TerrariumError),
 }
 
@@ -70,6 +74,7 @@ pub fn setup_persistence(
         commands.insert_resource(PersistenceControl {
             timer: Timer::from_seconds(300.0, TimerMode::Repeating),
             save_allowed: false,
+            dir: None,
         });
         apply_loaded_state(
             &state,
@@ -93,6 +98,10 @@ pub fn setup_persistence(
         Ok(LoadOutcome::Loaded(state)) => (state, true),
         Ok(LoadOutcome::Migrated(state)) => first_save(state),
         Ok(LoadOutcome::Missing) => first_save(TerrariumPersistentState::default()),
+        Ok(LoadOutcome::NotBackedUp(state, error)) => {
+            warn!("Could not copy the old garden; it is shown, but nothing is saved: {error}");
+            (state, false)
+        }
         Ok(LoadOutcome::Rejected(error)) => {
             warn!("Rejected persisted state; preserving it and using defaults: {error}");
             (TerrariumPersistentState::default(), false)
@@ -106,6 +115,7 @@ pub fn setup_persistence(
     commands.insert_resource(PersistenceControl {
         timer: Timer::from_seconds(300.0, TimerMode::Repeating),
         save_allowed,
+        dir: None,
     });
 
     apply_loaded_state(
@@ -194,7 +204,18 @@ fn autosave_state_to_dir(
     }
 }
 
-pub fn save_state_on_exit_system(
+/// Saves once more when the app ends. The window says so in `Last`, and the app stops right after
+/// that, so a system in `Update` would never hear of it.
+pub fn save_on_exit(app: &mut App) {
+    app.add_systems(
+        Last,
+        save_state_on_exit_system
+            .after(bevy::window::ExitSystems)
+            .in_set(bevy::app::OnAppExitSystems),
+    );
+}
+
+fn save_state_on_exit_system(
     mut exits: MessageReader<AppExit>,
     control: Res<PersistenceControl>,
     mut persistent_state: ResMut<TerrariumPersistentState>,
@@ -211,33 +232,13 @@ pub fn save_state_on_exit_system(
             &weather,
             &time_of_day,
         );
-        if let Err(error) = save_state_on_exit(&persistent_state, true) {
+        let saved = match &control.dir {
+            Some(dir) => save_state_to_dir(dir, &persistent_state),
+            None => save_state(&persistent_state),
+        };
+        if let Err(error) = saved {
             warn!("Failed to save state on exit: {error}");
         }
-    }
-}
-
-fn save_state_on_exit(
-    state: &TerrariumPersistentState,
-    exit_requested: bool,
-) -> Result<(), TerrariumError> {
-    if exit_requested {
-        save_state(state)
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-fn save_state_on_exit_to_dir(
-    dir: &Path,
-    state: &TerrariumPersistentState,
-    exit_requested: bool,
-) -> Result<(), TerrariumError> {
-    if exit_requested {
-        save_state_to_dir(dir, state)
-    } else {
-        Ok(())
     }
 }
 
@@ -324,8 +325,14 @@ fn back_up_first_format(dir: &Path, json: &str) -> Result<(), TerrariumError> {
         };
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
-                file.write_all(json.as_bytes()).map_err(failed)?;
-                return file.sync_all().map_err(failed);
+                return file
+                    .write_all(json.as_bytes())
+                    .and_then(|()| file.sync_all())
+                    .map_err(|source| {
+                        // Half a copy must not look like the one to go back to.
+                        let _ = std::fs::remove_file(&path);
+                        failed(source)
+                    });
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 if std::fs::read(&path).is_ok_and(|kept| kept == json.as_bytes()) {
@@ -357,11 +364,10 @@ fn load_state_from_dir(dir: &Path) -> Result<LoadOutcome, TerrariumError> {
 
     match loaded {
         Ok(((state, false), _)) => Ok(LoadOutcome::Loaded(state)),
-        Ok(((state, true), json)) => {
-            // Without a backup the caller must not write the new format.
-            back_up_first_format(dir, &json)?;
-            Ok(LoadOutcome::Migrated(state))
-        }
+        Ok(((state, true), json)) => Ok(match back_up_first_format(dir, &json) {
+            Ok(()) => LoadOutcome::Migrated(state),
+            Err(error) => LoadOutcome::NotBackedUp(state, error),
+        }),
         Err(error) => {
             let rejected_path = final_path.with_extension("json.rejected");
             if let Err(copy_error) = std::fs::copy(&final_path, &rejected_path) {
@@ -603,14 +609,53 @@ mod tests {
         cleanup(&dir);
     }
 
+    /// Closes the window the way the app does, and stops where its runner stops.
     #[test]
-    fn exit_flush_writes_to_the_supplied_directory() {
-        let dir = test_dir("exit_flush");
-        let state = TerrariumPersistentState::default();
-        save_state_on_exit_to_dir(&dir, &state, true).expect("exit save");
-        assert!(state_path(&dir).exists());
-        assert!(save_state_on_exit_to_dir(&dir, &state, false).is_ok());
-        cleanup(&dir);
+    fn closing_the_window_saves_before_the_app_ends() {
+        for save_allowed in [true, false] {
+            let dir = test_dir("close");
+            std::fs::create_dir_all(&dir).expect("create temp dir");
+            let mut app = App::new();
+            app.add_plugins(WindowPlugin::default())
+                .insert_resource(PersistenceControl {
+                    timer: Timer::from_seconds(300.0, TimerMode::Repeating),
+                    save_allowed,
+                    dir: Some(dir.clone()),
+                })
+                .insert_resource(BehaviorSignals {
+                    total_active_secs: 77.0,
+                    ..default()
+                })
+                .init_resource::<TerrariumPersistentState>()
+                .init_resource::<WeatherState>()
+                .init_resource::<TimeOfDay>();
+            save_on_exit(&mut app);
+            app.update();
+            assert!(app.should_exit().is_none());
+            assert!(!state_path(&dir).exists());
+
+            let window = app
+                .world_mut()
+                .query_filtered::<Entity, With<Window>>()
+                .single(app.world())
+                .expect("one window");
+            app.world_mut()
+                .write_message(bevy::window::WindowCloseRequested { window });
+            let ended = (0..5).any(|_| {
+                app.update();
+                app.should_exit().is_some()
+            });
+            assert!(ended, "closing the window ends the app");
+            if save_allowed {
+                match load_state_from_dir(&dir).expect("load outcome") {
+                    LoadOutcome::Loaded(state) => approx_eq(state.total_active_secs, 77.0),
+                    _ => panic!("the garden should be saved"),
+                }
+            } else {
+                assert!(!state_path(&dir).exists());
+            }
+            cleanup(&dir);
+        }
     }
 
     const FIRST_FORMAT: &str = include_str!("../../tests/fixtures/state-v1.json");
@@ -665,6 +710,27 @@ mod tests {
         assert_eq!(read("state.v1.json"), "kept");
         assert_eq!(read("state.v1.2.json"), FIRST_FORMAT);
         assert!(!dir.join("state.v1.3.json").exists());
+        cleanup(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_old_garden_that_cannot_be_copied_is_shown_but_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = test_dir("no_copy");
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        std::fs::write(state_path(&dir), FIRST_FORMAT).expect("write old save");
+        let allow = |mode| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).expect("mode")
+        };
+        allow(0o500);
+        let outcome = load_state_from_dir(&dir).expect("load outcome");
+        allow(0o700);
+        match outcome {
+            LoadOutcome::NotBackedUp(state, _) => approx_eq(state.total_active_secs, 81_234.5),
+            _ => panic!("the old garden should still be shown"),
+        }
+        assert!(!dir.join("state.v1.json").exists());
         cleanup(&dir);
     }
 
