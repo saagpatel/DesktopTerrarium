@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const STATE_DIR_NAME: &str = "com.desktopterrarium.app";
 const STATE_FILE_NAME: &str = "state.json";
 const SUPPORTED_STATE_VERSION: u32 = 2;
+/// Quitting with Cmd+Q ends the app without another frame, so this is the most it can lose.
+const SAVE_EVERY_SECS: f32 = 60.0;
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Resource)]
@@ -72,7 +74,7 @@ pub fn setup_persistence(
         let mut state = peek_state().unwrap_or_default();
         state.total_active_secs = active_secs_after(preview.days);
         commands.insert_resource(PersistenceControl {
-            timer: Timer::from_seconds(300.0, TimerMode::Repeating),
+            timer: Timer::from_seconds(SAVE_EVERY_SECS, TimerMode::Repeating),
             save_allowed: false,
             dir: None,
         });
@@ -113,7 +115,7 @@ pub fn setup_persistence(
     };
 
     commands.insert_resource(PersistenceControl {
-        timer: Timer::from_seconds(300.0, TimerMode::Repeating),
+        timer: Timer::from_seconds(SAVE_EVERY_SECS, TimerMode::Repeating),
         save_allowed,
         dir: None,
     });
@@ -618,7 +620,7 @@ mod tests {
             let mut app = App::new();
             app.add_plugins(WindowPlugin::default())
                 .insert_resource(PersistenceControl {
-                    timer: Timer::from_seconds(300.0, TimerMode::Repeating),
+                    timer: Timer::from_seconds(SAVE_EVERY_SECS, TimerMode::Repeating),
                     save_allowed,
                     dir: Some(dir.clone()),
                 })
