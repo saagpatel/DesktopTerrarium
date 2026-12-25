@@ -63,6 +63,14 @@ mod tests {
         mesh.vertices.iter().map(bits).collect()
     }
 
+    /// These numbers are in people's saved gardens. If this fails, every plant would change.
+    #[test]
+    fn a_saved_seed_rolls_the_same_numbers_for_ever() {
+        let mut dice = Dice::new(9);
+        let rolls = [(); 4].map(|_| dice.roll().to_bits());
+        assert_eq!(rolls, [0x3f2e_af52, 0x3f40_2d8a, 0x3e87_d856, 0x3f48_e98c,]);
+    }
+
     #[test]
     fn a_seed_always_grows_the_same_plant_and_two_seeds_do_not() {
         for (name, grow) in growers() {
