@@ -16,8 +16,9 @@ pub fn elapsed_secs(time: &Time<Real>) -> f64 {
 #[cfg(test)]
 mod tests {
     use crate::components::{Plant, PlantSpecies};
-    use crate::events::{PlantStageChanged, WeatherChanged};
+    use crate::events::WeatherChanged;
     use crate::resources::{BehaviorSignals, TimeOfDay, WeatherState};
+    use crate::systems::garden::age_after;
     use crate::systems::{
         behavior_tracker_system, plant_growth_system, time_of_day_system,
         weather_transition_system, IdleSource,
@@ -37,7 +38,6 @@ mod tests {
             .init_resource::<TimeOfDay>()
             .init_resource::<WeatherState>()
             .add_message::<WeatherChanged>()
-            .add_message::<PlantStageChanged>()
             .add_systems(
                 Update,
                 (
@@ -52,9 +52,10 @@ mod tests {
             .world_mut()
             .spawn(Plant {
                 species: PlantSpecies::Fern,
-                stage: 0,
-                growth_progress: 0.0,
+                seed: 1,
+                age: 0.0,
                 slot: 0,
+                drawn: None,
             })
             .id();
         // The first frame only starts the clock.
@@ -74,7 +75,7 @@ mod tests {
 
     fn read(app: &App, plant: Entity) -> (f32, f64, f32, f32) {
         (
-            app.world().get::<Plant>(plant).unwrap().growth_progress,
+            app.world().get::<Plant>(plant).unwrap().age,
             app.world().resource::<BehaviorSignals>().total_active_secs,
             app.world().resource::<TimeOfDay>().progress,
             app.world().resource::<WeatherState>().phase_elapsed,
@@ -87,7 +88,12 @@ mod tests {
         let behind = run(Duration::from_millis(500), 120);
         assert!((front.1 - 60.0).abs() < 1e-3, "active {}", front.1);
         assert!((behind.1 - 60.0).abs() < 1e-3, "active {}", behind.1);
-        assert!((front.0 - behind.0).abs() < 1e-4, "{front:?} {behind:?}");
+        // A minute of growth is tiny, so compare it with what a minute should bring.
+        let minute = age_after(60.0);
+        assert!(minute > 0.0);
+        for (growth, _, _, _) in [front, behind] {
+            assert!((growth / minute - 1.0).abs() < 1e-3, "{growth} {minute}");
+        }
         assert!((front.2 - behind.2).abs() < 1e-4, "{front:?} {behind:?}");
         assert!((front.3 - 60.0).abs() < 1e-2, "weather {}", front.3);
         assert!((behind.3 - 60.0).abs() < 1e-2, "weather {}", behind.3);
@@ -99,7 +105,7 @@ mod tests {
         let five = run(Duration::from_secs(1), 5);
         assert!((long.1 - 5.0).abs() < 1e-6, "active {}", long.1);
         assert!(five.0 > 0.0 && five.2 > 0.0);
-        assert!((long.0 - five.0).abs() < 1e-6, "{long:?} {five:?}");
+        assert!((long.0 / five.0 - 1.0).abs() < 1e-3, "{long:?} {five:?}");
         assert!((long.2 - five.2).abs() < 1e-6, "{long:?} {five:?}");
         assert!((long.3 - 5.0).abs() < 1e-6, "weather {}", long.3);
     }
