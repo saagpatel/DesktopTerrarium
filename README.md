@@ -35,6 +35,9 @@ cargo run --locked
 # Look N days ahead. The saved garden is read but never changed.
 cargo run --locked -- --days 21
 
+# Draw the plants and the whole scene as pictures, without a window
+cargo run --locked --example garden_sheet -- target/garden-sheet
+
 # Release build
 cargo build --locked --release
 ```
