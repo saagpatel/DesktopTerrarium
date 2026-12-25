@@ -49,7 +49,11 @@ impl Plugin for TerrariumPlugin {
                     systems::wind::wind_spawn_system,
                     systems::wind::wind_update_system,
                     systems::critter_movement::critter_movement_system,
-                    systems::persistence::save_state_system,
+                    (
+                        systems::persistence::save_state_system,
+                        systems::persistence::say_when_not_saving,
+                    )
+                        .chain(),
                 ),
             );
         systems::persistence::save_on_exit(app);

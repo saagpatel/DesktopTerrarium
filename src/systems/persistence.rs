@@ -5,6 +5,7 @@ use crate::resources::{
 };
 use crate::systems::garden::active_secs_after;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,15 +16,22 @@ const STATE_FILE_NAME: &str = "state.json";
 const SUPPORTED_STATE_VERSION: u32 = 2;
 /// Quitting with Cmd+Q ends the app without another frame, so this is the most it can lose.
 const SAVE_EVERY_SECS: f32 = 60.0;
+/// Stands behind the window's title while nothing is saved.
+const NOT_SAVING: &str = " (not saving, see the log)";
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Resource)]
 pub struct PersistenceControl {
     timer: Timer,
     save_allowed: bool,
+    last_save_failed: bool,
     /// Another folder than the usual one, for tests.
     dir: Option<PathBuf>,
 }
+
+/// Another folder for the garden than the usual one, for tests.
+#[derive(Resource)]
+pub struct SaveFolder(pub PathBuf);
 
 /// Shows the garden as it would be after this many four-hour days. Reads the
 /// real save for its seeds and never writes anything.
@@ -43,6 +51,9 @@ enum LoadOutcome {
 }
 
 fn state_dir() -> Result<PathBuf, TerrariumError> {
+    if cfg!(test) {
+        panic!("a test must not touch the real garden");
+    }
     let dir = dirs::data_dir()
         .ok_or_else(|| TerrariumError::StateWriteFailed {
             path: "unknown".into(),
@@ -69,13 +80,16 @@ pub fn setup_persistence(
     mut weather: ResMut<WeatherState>,
     mut time_of_day: ResMut<TimeOfDay>,
     preview: Option<Res<GrowthPreview>>,
+    folder: Option<Res<SaveFolder>>,
 ) {
+    let dir = folder.map(|folder| folder.0.clone());
     if let Some(preview) = preview {
-        let mut state = peek_state().unwrap_or_default();
+        let mut state = peek_state(dir.as_deref()).unwrap_or_default();
         state.total_active_secs = active_secs_after(preview.days);
         commands.insert_resource(PersistenceControl {
             timer: Timer::from_seconds(SAVE_EVERY_SECS, TimerMode::Repeating),
             save_allowed: false,
+            last_save_failed: false,
             dir: None,
         });
         apply_loaded_state(
@@ -90,13 +104,19 @@ pub fn setup_persistence(
     }
 
     // New seeds are written at once, so a crash cannot swap the plants.
-    let first_save = |state: TerrariumPersistentState| {
-        if let Err(error) = save_state(&state) {
+    let mut last_save_failed = false;
+    let mut first_save = |state: TerrariumPersistentState| {
+        if let Err(error) = save_to(dir.as_deref(), &state) {
             warn!("Failed to save the new garden: {error}");
+            last_save_failed = true;
         }
         (state, true)
     };
-    let (state, save_allowed) = match load_state() {
+    let loaded = match &dir {
+        Some(dir) => load_state_from_dir(dir),
+        None => load_state(),
+    };
+    let (state, save_allowed) = match loaded {
         Ok(LoadOutcome::Loaded(state)) => (state, true),
         Ok(LoadOutcome::Migrated(state)) => first_save(state),
         Ok(LoadOutcome::Missing) => first_save(TerrariumPersistentState::default()),
@@ -117,7 +137,8 @@ pub fn setup_persistence(
     commands.insert_resource(PersistenceControl {
         timer: Timer::from_seconds(SAVE_EVERY_SECS, TimerMode::Repeating),
         save_allowed,
-        dir: None,
+        last_save_failed,
+        dir,
     });
 
     apply_loaded_state(
@@ -160,6 +181,29 @@ fn apply_loaded_state(
     time_of_day.progress = 0.0;
 }
 
+/// The log is out of sight for most people, so the window says it as well, for as long as it is
+/// true. A preview never saves, and whoever starts one asked for that.
+pub fn say_when_not_saving(
+    control: Res<PersistenceControl>,
+    preview: Option<Res<GrowthPreview>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    let saving = control.save_allowed && !control.last_save_failed;
+    let say = !saving && preview.is_none();
+    for mut window in &mut windows {
+        // Touched only when it changes, so the title is not set anew with every frame.
+        if window.title.ends_with(NOT_SAVING) == say {
+            continue;
+        }
+        if say {
+            window.title.push_str(NOT_SAVING);
+        } else {
+            let plain = window.title.len() - NOT_SAVING.len();
+            window.title.truncate(plain);
+        }
+    }
+}
+
 pub fn save_state_system(
     mut control: ResMut<PersistenceControl>,
     mut persistent_state: ResMut<TerrariumPersistentState>,
@@ -179,17 +223,18 @@ pub fn save_state_system(
             &weather,
             &time_of_day,
         );
-        if let Err(e) = autosave_state(&persistent_state, control.save_allowed) {
+        let saved = save_to(control.dir.as_deref(), &persistent_state);
+        control.last_save_failed = saved.is_err();
+        if let Err(e) = saved {
             warn!("Failed to save state: {}", e);
         }
     }
 }
 
-fn autosave_state(state: &TerrariumPersistentState, allowed: bool) -> Result<(), TerrariumError> {
-    if allowed {
-        save_state(state)
-    } else {
-        Ok(())
+fn save_to(dir: Option<&Path>, state: &TerrariumPersistentState) -> Result<(), TerrariumError> {
+    match dir {
+        Some(dir) => save_state_to_dir(dir, state),
+        None => save_state(state),
     }
 }
 
@@ -234,11 +279,7 @@ fn save_state_on_exit_system(
             &weather,
             &time_of_day,
         );
-        let saved = match &control.dir {
-            Some(dir) => save_state_to_dir(dir, &persistent_state),
-            None => save_state(&persistent_state),
-        };
-        if let Err(error) = saved {
+        if let Err(error) = save_to(control.dir.as_deref(), &persistent_state) {
             warn!("Failed to save state on exit: {error}");
         }
     }
@@ -275,8 +316,12 @@ fn load_state() -> Result<LoadOutcome, TerrariumError> {
 }
 
 /// The saved garden, read without creating, copying or changing any file.
-fn peek_state() -> Option<TerrariumPersistentState> {
-    let json = std::fs::read_to_string(state_path(&dirs::data_dir()?.join(STATE_DIR_NAME))).ok()?;
+fn peek_state(dir: Option<&Path>) -> Option<TerrariumPersistentState> {
+    let dir = match dir {
+        Some(dir) => dir.to_path_buf(),
+        None => dirs::data_dir()?.join(STATE_DIR_NAME),
+    };
+    let json = std::fs::read_to_string(state_path(&dir)).ok()?;
     parse_state(&json).ok().map(|(state, _)| state)
 }
 
@@ -449,7 +494,77 @@ mod tests {
     use super::*;
     use crate::components::PlantSpecies;
     use crate::resources::WeatherType;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    /// The whole app without a screen, with its garden in `dir`. Each frame lasts a minute.
+    fn app_with_garden_in(dir: &Path) -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            WindowPlugin::default(),
+        ))
+        .init_asset::<Image>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(60)))
+        .insert_resource(SaveFolder(dir.to_path_buf()))
+        .add_plugins(crate::plugins::TerrariumPlugin);
+        app
+    }
+
+    fn title(app: &mut App) -> String {
+        app.world_mut()
+            .query_filtered::<&Window, With<PrimaryWindow>>()
+            .single(app.world())
+            .expect("one window")
+            .title
+            .clone()
+    }
+
+    #[test]
+    fn the_window_says_so_for_as_long_as_nothing_is_saved() {
+        let dir = test_dir("title");
+        let mut app = app_with_garden_in(&dir);
+        let plain = title(&mut app);
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(title(&mut app), plain);
+        }
+        // A folder in the way of the file stands for a full disk.
+        std::fs::remove_file(state_path(&dir)).expect("remove save");
+        std::fs::create_dir(state_path(&dir)).expect("block the save");
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(title(&mut app), format!("{plain}{NOT_SAVING}"));
+        }
+        std::fs::remove_dir(state_path(&dir)).expect("free the way");
+        app.update();
+        assert_eq!(title(&mut app), plain);
+        assert!(state_path(&dir).is_file());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn the_window_says_so_when_the_saved_garden_is_damaged() {
+        let dir = test_dir("title_damaged");
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        std::fs::write(state_path(&dir), "damaged").expect("write damaged save");
+        for preview in [false, true] {
+            let mut app = app_with_garden_in(&dir);
+            if preview {
+                app.insert_resource(GrowthPreview { days: 1.0 });
+            }
+            let plain = title(&mut app);
+            for _ in 0..3 {
+                app.update();
+            }
+            let expected = if preview { "" } else { NOT_SAVING };
+            assert_eq!(title(&mut app), format!("{plain}{expected}"));
+        }
+        let kept = std::fs::read_to_string(state_path(&dir)).expect("read save");
+        assert_eq!(kept, "damaged");
+        cleanup(&dir);
+    }
 
     fn approx_eq(lhs: f64, rhs: f64) {
         assert!((lhs - rhs).abs() < 1e-9, "left={lhs}, right={rhs}");
@@ -622,6 +737,7 @@ mod tests {
                 .insert_resource(PersistenceControl {
                     timer: Timer::from_seconds(SAVE_EVERY_SECS, TimerMode::Repeating),
                     save_allowed,
+                    last_save_failed: false,
                     dir: Some(dir.clone()),
                 })
                 .insert_resource(BehaviorSignals {
