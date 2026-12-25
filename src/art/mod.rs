@@ -45,7 +45,10 @@ mod tests {
     use super::raster::Mesh;
     use super::*;
 
-    fn growers() -> [(&'static str, fn(f32, u64) -> Mesh); 3] {
+    /// Age and seed in, plant out.
+    type Grower = fn(f32, u64) -> Mesh;
+
+    fn growers() -> [(&'static str, Grower); 3] {
         [
             ("fern", fern::fern),
             ("moss", moss::moss),
