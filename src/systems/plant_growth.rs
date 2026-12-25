@@ -1,6 +1,7 @@
 use crate::components::Plant;
 use crate::events::PlantStageChanged;
 use crate::resources::{ActivityStatus, BehaviorSignals};
+use crate::systems::elapsed_secs;
 use bevy::prelude::*;
 
 const GROWTH_RATE_PER_SEC: f32 = 0.001; // ~17 minutes per stage
@@ -9,10 +10,10 @@ pub fn plant_growth_system(
     mut plants: Query<(Entity, &mut Plant)>,
     behavior: Res<BehaviorSignals>,
     mut events: MessageWriter<PlantStageChanged>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
 ) {
     let growth_delta = if behavior.activity == ActivityStatus::Active {
-        GROWTH_RATE_PER_SEC * time.delta_secs()
+        GROWTH_RATE_PER_SEC * elapsed_secs(&time) as f32
     } else {
         0.0
     };

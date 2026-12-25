@@ -1,15 +1,16 @@
 use crate::components::TimeVariantTag;
 use crate::resources::TimeOfDay;
+use crate::systems::elapsed_secs;
 use bevy::prelude::*;
 
 pub fn time_of_day_system(
     mut time_of_day: ResMut<TimeOfDay>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut sprites: Query<(&TimeVariantTag, &mut Sprite)>,
 ) {
     // Advance time
     let phase_duration = time_of_day.cycle_duration_secs / 4.0;
-    time_of_day.progress += time.delta_secs() / phase_duration;
+    time_of_day.progress += elapsed_secs(&time) as f32 / phase_duration;
 
     // Check if we need to advance to next phase
     if time_of_day.progress >= 1.0 {

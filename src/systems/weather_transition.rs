@@ -1,19 +1,22 @@
 use crate::events::WeatherChanged;
 use crate::resources::WeatherState;
+use crate::systems::elapsed_secs;
 use bevy::prelude::*;
 
 pub fn weather_transition_system(
     mut weather: ResMut<WeatherState>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut events: MessageWriter<WeatherChanged>,
 ) {
+    let elapsed = elapsed_secs(&time) as f32;
+
     // Advance time in current phase
-    weather.phase_elapsed += time.delta_secs();
+    weather.phase_elapsed += elapsed;
 
     // Check if we're currently transitioning
     if weather.transition_progress < 1.0 {
         // Continue transition
-        weather.transition_progress += time.delta_secs() / weather.transition_duration_secs;
+        weather.transition_progress += elapsed / weather.transition_duration_secs;
 
         if weather.transition_progress >= 1.0 {
             // Transition complete

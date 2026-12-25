@@ -1,5 +1,6 @@
 pub mod adaptive_framerate;
 pub mod behavior_tracker;
+pub mod clock;
 pub mod critter_movement;
 pub mod critter_spawner;
 pub mod fog;
@@ -14,6 +15,7 @@ pub mod wind;
 
 pub use adaptive_framerate::*;
 pub use behavior_tracker::*;
+pub use clock::*;
 pub use critter_movement::*;
 pub use critter_spawner::*;
 pub use fog::*;
