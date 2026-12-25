@@ -1,6 +1,6 @@
 # Purpose
 
-Desktop Terrarium is a native Bevy 0.19 app that grows a layered terrarium from keyboard and mouse activity and elapsed time. State is stored locally as JSON.
+Desktop Terrarium is a native Bevy 0.20 app that grows a layered terrarium from keyboard and mouse activity and elapsed time. State is stored locally as JSON.
 
 # Layout
 
