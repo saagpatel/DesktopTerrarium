@@ -1,6 +1,7 @@
 use crate::components::{Critter, CritterSpecies};
 use crate::events::CritterArrived;
 use crate::resources::{ActivityStatus, BehaviorSignals};
+use crate::systems::elapsed_secs;
 use bevy::prelude::*;
 use rand::{Rng, RngExt};
 
@@ -14,14 +15,15 @@ pub fn critter_spawner_system(
     mut commands: Commands,
     behavior: Res<BehaviorSignals>,
     existing_critters: Query<&Critter>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut timers: Local<SpawnTimers>,
     asset_server: Res<AssetServer>,
     mut events: MessageWriter<CritterArrived>,
 ) {
-    timers.butterfly += time.delta_secs();
+    let elapsed = elapsed_secs(&time) as f32;
+    timers.butterfly += elapsed;
     if behavior.activity == ActivityStatus::Active {
-        timers.beetle += time.delta_secs();
+        timers.beetle += elapsed;
     }
 
     // Butterfly: spawns after 30 minutes of focus
