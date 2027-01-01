@@ -1,8 +1,0 @@
-[advisories]
-# quick-xml 0.39.4 is pulled by the Bevy 0.19 -> winit 0.30 -> Wayland
-# dependency graph. The advisories are fixed in quick-xml 0.41.0, which is not
-# accepted by the current wayland-scanner 0.31.10 dependency range.
-ignore = [
-  "RUSTSEC-2026-0194",
-  "RUSTSEC-2026-0195",
-]
